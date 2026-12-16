@@ -274,8 +274,11 @@ const favClass = computed(() => {
   return c
 })
 
-// 音质档位（本地持久化，供切换时使用）
-const quality = ref(localStorage.getItem('playQuality') || 'standard')
+// 音质档位：统一使用 store 中的偏好（与歌词页共享），不再各自读 localStorage
+const quality = computed({
+  get: () => store.playQuality,
+  set: v => store.setPlayQuality(v)
+})
 // 当前歌曲实际可用的音质档位（播放时探测得到），用于选择最佳音质
 const availableQualities = ref(['standard'])
 // 音质选项和菜单状态
@@ -308,8 +311,7 @@ async function setQuality(q) {
   showQualityMenu.value = false
   if (q === quality.value) return
   quality.value = q
-  localStorage.setItem('playQuality', q)
-  // 通知 PlayerBar 立即切换音质
+  // 通知 PlayerBar 立即切换音质（store 已负责写 localStorage）
   store.touchQualitySwitch()
 }
 
@@ -520,6 +522,39 @@ function resolveWithTimeout(promise, ms = RESOLVE_TIMEOUT) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }
 
+// P0 兜底：按当前音质解析地址；无损/高音质拿不到时自动改用标准音质再试一次。
+// 背景：非标准音质的链路要先走完各平台的"无损不可用"分支才回退标准，
+// 经常超过单次 10 秒；前端这时已经判失败，用户只能手动切标准才能继续播。
+// 返回 { url, quality, timedOut }：quality 是实际成功的档位，调用方据此把偏好降到可用档位；
+// timedOut 表示超时失败（与"上游秒回无地址"区分，决定提示文案）
+async function resolveUrlWithStandardFallback(song, q, refresh = false) {
+  const result = await resolveWithTimeout(getSongUrl(song, q, false, refresh))
+  let url = result === RESOLVE_TIMED_OUT ? null : result
+  let actual = q
+  let timedOut = result === RESOLVE_TIMED_OUT
+  if (!url && q !== 'standard') {
+    const fb = await resolveWithTimeout(getSongUrl(song, 'standard', false, refresh))
+    if (fb === RESOLVE_TIMED_OUT) timedOut = true
+    else if (fb) {
+      url = fb
+      actual = 'standard'
+    }
+  }
+  return { url, quality: actual, timedOut }
+}
+
+// 自动降级：把音质偏好切到实际能播的档位并持久化（store 会同步歌词页与 localStorage）。
+// 刻意不调用 touchQualitySwitch()：那会触发重新解析并替换 audio.src，
+// 把刚刚拿到的地址又打断一次；这里只更新偏好，下一首开始按新档位解析。
+function applyQualityFallback(q) {
+  if (!q || q === quality.value) return
+  quality.value = q
+  // 兜底把实际成功的档位补进菜单，避免探测结果还没回来时菜单里没有当前选中项
+  if (!availableQualities.value.includes(q)) {
+    availableQualities.value = [...availableQualities.value, q]
+  }
+}
+
 // 安全播放：包装 audio.play() 的 Promise，失败时自动回退 isPlaying 状态，
 // 避免状态显示"播放中"但实际无声的卡死问题。
 // 注意：play() 的 Promise 只保证 paused 变 false，不保证已经解码出声；
@@ -603,11 +638,13 @@ function showPlayFailed(reason = '') {
       // 切歌守卫：重试期间用户已切歌则放弃本轮
       if (store.currentSong?.id !== song.id) { resolving.value = false; return }
       // 重试必须带 refresh：缓存里那条地址很可能已经过期（第三方中转地址带签名时限），
-      // 不跳过缓存就等于拿同一条死链再试一次，必然再失败
-      const retryResult = await resolveWithTimeout(getSongUrl(song, quality.value, false, true))
+      // 不跳过缓存就等于拿同一条死链再试一次，必然再失败；
+      // helper 同时会在非标准音质失败时补一次标准音质
+      const retryResolved = await resolveUrlWithStandardFallback(song, quality.value, true)
       if (store.currentSong?.id !== song.id) { resolving.value = false; return }
-      const retryUrl = retryResult === RESOLVE_TIMED_OUT ? null : retryResult
+      const retryUrl = retryResolved.url
       if (retryUrl) {
+        if (retryResolved.quality !== quality.value) applyQualityFallback(retryResolved.quality)
         audio.src = retryUrl
         downloadUrl.value = retryUrl
         // 转圈不在这里解除：由 playing 事件结束（见 initAudio 的 playing 监听）
@@ -623,7 +660,7 @@ function showPlayFailed(reason = '') {
       // 重试仍失败（或新地址同样播不出来），跳下一首
       resolving.value = false
       audioRetryCount = 0
-      playFailedText.value = retryResult === RESOLVE_TIMED_OUT ? RESOLVE_FAILED_TEXT : PLAY_FAILED_TEXT
+      playFailedText.value = retryResolved.timedOut ? RESOLVE_FAILED_TEXT : PLAY_FAILED_TEXT
       playFailedToast.value = true
       playFailedTimer = setTimeout(() => {
         playFailedToast.value = false
@@ -758,12 +795,14 @@ async function maybeHeal(trigger) {
 
   let ok = false
   try {
-    // 必须带 refresh：缓存里那条地址很可能正是刚失效的那条，不刷新等于拿死链再试一次
-    const res = await resolveWithTimeout(getSongUrl(song, quality.value, false, true))
+    // 必须带 refresh：缓存里那条地址很可能正是刚失效的那条，不刷新等于拿死链再试一次；
+    // helper 在非标准音质失败时补一次标准音质，避免无损地址过期后一直救不回来
+    const res = await resolveUrlWithStandardFallback(song, quality.value, true)
     if (store.currentSong?.id !== song.id) return false
     if (!store.isPlaying) return false     // 解析期间用户按了暂停
-    const url = res === RESOLVE_TIMED_OUT ? null : res
+    const url = res.url
     if (!url) return false
+    if (res.quality !== quality.value) applyQualityFallback(res.quality)
     // APK 里代理地址是相对路径，必须转绝对，否则 WebView 无法加载
     const abs = toAbsolute(url)
     audio.src = abs
@@ -991,7 +1030,9 @@ function onEnded() {
 }
 
 // 预取下一首播放地址：后台切歌时不发起网络请求，直接秒切，规避手机浏览器后台 JS 冻结
-const nextUrlCache = { id: null, url: '' }
+// quality 记录这条地址实际解析成功的档位：无损预取失败降到标准时，
+// 正式切歌要同步把偏好降到标准，否则界面显示无损、实际播放的是有损标准地址
+const nextUrlCache = { id: null, url: '', quality: '' }
 
 function getNextSong() {
   const list = store.playlist
@@ -1010,8 +1051,14 @@ async function prefetchNextUrl() {
   if (nextUrlCache.id === next.id || prefetchingId === next.id) return
   prefetchingId = next.id
   try {
-    const url = await getSongUrl(next, quality.value)
-    if (url) nextUrlCache.id = next.id
+    // 预取同样走标准兜底：无损预取失败时缓存标准地址，避免正式切歌时再空等一次
+    const { url, quality: actualQuality } = await resolveUrlWithStandardFallback(next, quality.value)
+    if (url) {
+      nextUrlCache.id = next.id
+      nextUrlCache.quality = actualQuality
+    } else {
+      nextUrlCache.quality = ''
+    }
     nextUrlCache.url = url
   } catch { /* 预取失败不影响正常播放 */ } finally {
     prefetchingId = null
@@ -1266,27 +1313,37 @@ watch(() => store.currentSong, async (song) => {
     // 命中预取缓存：后台自动切歌时直接复用，跳过网络探测
       if (!url && nextUrlCache.id === song.id && nextUrlCache.url) {
       url = nextUrlCache.url
+      // 预取时若已降级（如无损拿不到、缓存的是标准地址），这里同步降低偏好，
+      // 保证界面音质与实际播放的地址一致（applyQualityFallback 只改偏好，不换源）
+      if (nextUrlCache.quality && nextUrlCache.quality !== quality.value) {
+        applyQualityFallback(nextUrlCache.quality)
+      }
       nextUrlCache.id = null
       nextUrlCache.url = ''
+      nextUrlCache.quality = ''
     }
     // 本轮解析是否因 10 秒超时失败：超时直接提示，不再走重试
     let resolveTimedOut = false
     if (!url) {
       // 进入解析阶段：播放按钮切换为加载态（P2）
       resolving.value = true
-      // 先快速获取当前音质的播放地址，不等音质探测
+      // 先快速获取当前音质的播放地址，不等音质探测；
+      // 无损/高音质解析失败时 helper 会自动补一次标准音质，避免必须手动切换才能播
       const startedAt = Date.now()
-      const result = await resolveWithTimeout(getSongUrl(song, quality.value))
+      const resolved = await resolveUrlWithStandardFallback(song, quality.value)
       // 切歌守卫：等待期间用户已切到其他歌时，丢弃本轮结果，
       // 防止旧地址覆盖新歌的音频源（同时保证加载态状态正确）
       if (store.currentSong?.id !== song.id) return
       // apiFetch 自己 10 秒超时也会返回 null，按耗时一并归为解析超时
-      resolveTimedOut = result === RESOLVE_TIMED_OUT ||
-        (result === null && Date.now() - startedAt >= RESOLVE_TIMEOUT - 300)
-      url = result === RESOLVE_TIMED_OUT ? null : result
+      resolveTimedOut = !resolved.url && Date.now() - startedAt >= RESOLVE_TIMEOUT - 300
+      url = resolved.url
+      // 实际降到了标准音质：写回偏好，下一首不再重复撞无损超时
+      if (url && resolved.quality !== quality.value) applyQualityFallback(resolved.quality)
       // 音质探测放后台，不阻塞播放；结果仅更新音质菜单
       // 解析失败/超时就不再探测，省一次无效请求
       if (url) getSongUrl(song, quality.value, true).then(res => {
+        // 切歌守卫：探测是异步的，快速切歌时旧歌的结果不能覆盖当前歌的音质菜单
+        if (store.currentSong?.id !== song.id) return
         availableQualities.value = res.availableQualities || ['standard']
         // 若当前音质不在探测结果里，只更新菜单/后续选档，绝不在起播后换源：
         // 换 audio.src 会中断正在播放的音频（声音中断、重新缓冲），
@@ -1361,16 +1418,17 @@ watch(() => store.seekTime, (t) => {
 watch(() => store.qualityVersion, async () => {
   const song = store.currentSong
   if (!song || !audio || !audio.src) return
-  const q = localStorage.getItem('playQuality') || 'standard'
+  const q = store.playQuality
   const t = audio.currentTime
   const wasPlaying = store.isPlaying
-  const url = await getSongUrl(song, q)
-  if (url) {
-    audio.src = url
-    audio.currentTime = t
-    downloadUrl.value = url
-    if (wasPlaying) audio.play().catch(() => {})
-  }
+  // 无损/高音质失败时自动回退标准，避免"切了无损没反应、还得再切回标准"
+  const res = await resolveUrlWithStandardFallback(song, q)
+  if (!res.url) return
+  if (res.quality !== q) applyQualityFallback(res.quality)
+  audio.src = res.url
+  audio.currentTime = t
+  downloadUrl.value = res.url
+  if (wasPlaying) audio.play().catch(() => {})
 })
 
 // 进度条点击跳转：点击位置转换为播放进度

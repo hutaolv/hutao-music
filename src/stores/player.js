@@ -35,6 +35,10 @@ export const usePlayerStore = defineStore('player', () => {
   const dlProgressLoaded = ref(0)
   // 音质切换信号：歌词页切换音质时 +1，PlayerBar 监听后立即重新获取对应音质的播放地址
   const qualityVersion = ref(0)
+  // 当前音质偏好：原先 PlayerBar / 歌词页各自从 localStorage 读写一份 ref，
+  // 自动降级时两边会不同步（播放条已切标准、歌词页仍显示无损）。
+  // 收口到 store 后，任何一处切换或自动降级都会同步到两处 UI 和 localStorage。
+  const playQuality = ref(localStorage.getItem('playQuality') || 'standard')
   // 歌词颜色：桌面歌词/歌词页共享，修改任一处同步生效
   const lyricColor = ref(getDesktopLyricsColor())
 
@@ -159,6 +163,15 @@ export const usePlayerStore = defineStore('player', () => {
     qualityVersion.value++
   }
 
+  // 更新音质偏好并持久化：只改偏好与 UI，不触发重新解析。
+  // 需要立即换源时由调用方再调 touchQualitySwitch()，
+  // 这样"自动降级"可以只更新界面、不打断刚刚起播的音频。
+  function setPlayQuality(q) {
+    if (!q) return
+    playQuality.value = q
+    localStorage.setItem('playQuality', q)
+  }
+
   // 通知下载列表变更（下载入库后调用，首页据此刷新"我的下载"）
   function touchDlVersion() {
     dlVersion.value++
@@ -196,8 +209,9 @@ export const usePlayerStore = defineStore('player', () => {
     currentSong, playlist, currentIndex, isPlaying, pendingUserPlay, volume, currentTime, duration,
     playMode,     showPlaylist, playModes, nextMode,
     rawLyrics, rawTransLyrics, currentLyricIndex, desktopLyrics, showLyricsPanel, seekTime, favVersion, dlVersion, qualityVersion, lyricColor,
+    playQuality,
     dlProgress, dlProgressLoaded,
     playSong, togglePlay, playNext, playPrev, addToPlaylist, removeFromPlaylist,
-    clearPlaylist, setVolume, togglePlayMode, togglePlaylist, closePlaylist, playAll, touchFavVersion, touchDlVersion, touchQualitySwitch
+    clearPlaylist, setVolume, togglePlayMode, togglePlaylist, closePlaylist, playAll, touchFavVersion, touchDlVersion, touchQualitySwitch, setPlayQuality
   }
 })

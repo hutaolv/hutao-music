@@ -309,15 +309,23 @@ router.get('/url', async (req, res) => {
     // 音质探测缓存的键：可用音质只与"哪首歌"有关，与请求的音质档位无关
     const qualityKey = `${platform}:${id}`
 
-    // 探测请求的快速通道：播放地址与可用音质双双命中缓存时，
-    // 不再重新解析地址（探测的本意只是拿音质菜单），零上游请求完成响应。
-    // refresh=1 时同样跳过，避免把失效地址当探测结果回给前端
+    // 探测请求命中的地址缓存：只命中地址、未命中音质时不能提前返回，
+    // 先留着，等真实探测走完再用它兜底（见下方 !url && cachedUrlForDetect）
+    let cachedUrlForDetect = null
+
+    // 探测请求的快速通道：地址与可用音质必须同时命中缓存才能跳过上游请求。
+    // 旧实现只判断地址缓存：只要这首歌用标准音质播放过（标准地址已缓存），
+    // 音质探测就会直接返回 getCachedQualities(...) || ['standard']，
+    // 于是菜单永远只有"标准"，无损选项消失——即使这首歌实际有无损。
+    // 现在音质缓存为空时继续走下面的真实探测，只把地址缓存留作末尾兜底，
+    // 既修正了误报，也避免为了拿菜单再重复解析一遍地址。
     if (detect === '1' && refresh !== '1') {
-      const cachedUrlForDetect = getCachedUrl(cacheKey)
-      if (cachedUrlForDetect) {
+      cachedUrlForDetect = getCachedUrl(cacheKey)
+      const cachedQualitiesForDetect = getCachedQualities(qualityKey)
+      if (cachedUrlForDetect && cachedQualitiesForDetect) {
         return res.json({
           code: 200,
-          data: { url: cachedUrlForDetect, availableQualities: getCachedQualities(qualityKey) || ['standard'] }
+          data: { url: cachedUrlForDetect, availableQualities: cachedQualitiesForDetect }
         })
       }
     }
@@ -483,6 +491,9 @@ router.get('/url', async (req, res) => {
         }
       }
     }
+    // 探测请求只命中地址缓存、音质缓存未命中时，已经走完真实探测；
+    // 若这次重新解析没拿到地址，就复用之前那条可播地址，避免"菜单拿到了但播放地址丢了"
+    if (!url && cachedUrlForDetect) url = cachedUrlForDetect
     // 跨域直链（http/https 域名）统一走 /api/proxy/audio 同源转发：
     // 音频接入 AudioContext 频谱分析后，浏览器对无 CORS 头的跨域媒体会静音，
     // 代理保证同源可播放且频谱有数据（已走代理的相对路径 /api/... 不再处理）

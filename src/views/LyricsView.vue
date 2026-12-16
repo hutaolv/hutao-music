@@ -396,7 +396,11 @@ const qualityOptions = [
   { value: 'high', label: '高音质' },
   { value: 'lossless', label: '无损' }
 ]
-const quality = ref(localStorage.getItem('playQuality') || 'standard')
+// 音质档位：统一使用 store 中的偏好，与播放条共享（自动降级时两处同步）
+const quality = computed({
+  get: () => store.playQuality,
+  set: v => store.setPlayQuality(v)
+})
 const availableQualities = ref(['standard'])
 
 const qualityLabel = computed(() => {
@@ -447,7 +451,7 @@ function toggleSpectrum() {
 async function setQuality(q) {
   if (q === quality.value) return
   quality.value = q
-  localStorage.setItem('playQuality', q)
+  // store 已负责写 localStorage，这里只需通知播放条重新解析地址
   store.touchQualitySwitch()
 }
 
@@ -477,6 +481,8 @@ watch(() => store.currentSong, async (song) => {
   downloadUrl.value = ''
   availableQualities.value = ['standard']
   const res = await getSongUrl(song, quality.value, true)
+  // 切歌守卫：探测期间用户已切歌时，旧歌的音质结果不能写进当前歌的菜单
+  if (store.currentSong?.id !== song.id) return
   if (res?.availableQualities) {
     availableQualities.value = res.availableQualities
   }
@@ -489,7 +495,7 @@ watch(() => store.currentSong, async (song) => {
 watch(() => store.qualityVersion, async () => {
   const song = store.currentSong
   if (!song) return
-  const q = localStorage.getItem('playQuality') || 'standard'
+  const q = store.playQuality
   quality.value = q
   const url = await getSongUrl(song, q, false)
   if (url) downloadUrl.value = url
