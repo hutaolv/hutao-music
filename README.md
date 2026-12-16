@@ -193,6 +193,7 @@ server {
 | `GET /api/song/...` | 播放地址 / 歌词 / 音质探测 |
 | `GET /api/proxy/image?url=` | 图片防盗链代理 |
 | `GET /api/proxy/audio?url=` | 音频防盗链代理（流式转发，支持 Range） |
+| `GET /api/stats/clicks` | 站点点击统计（今日点击 / 总点击，页脚展示） |
 | `GET /api/health` | 健康检查 |
 
 ## 免责声明

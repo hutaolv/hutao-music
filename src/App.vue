@@ -25,6 +25,9 @@
       <a href="javascript:;" class="footer-link" @click="showDisclaimer = true">查看免责声明</a>
       <span class="footer-sep">&middot;</span>
       <a class="footer-link" href="mailto:hutaolv@qq.com">反馈邮箱: hutaolv@qq.com</a>
+      <span class="footer-sep">&middot;</span>
+      <!-- 站点点击统计：后端 /api/stats/clicks 返回今日与历史累计，加载失败时保持 0 -->
+      <span class="footer-stats">今日点击 {{ formatCount(clickStats.daily) }} <span class="footer-sep">&middot;</span> 总点击 {{ formatCount(clickStats.total) }}</span>
     </p>
   </footer>
   <transition name="playerbar">
@@ -103,9 +106,24 @@ import NavBar from './components/NavBar.vue'
 import PlayerBar from './components/PlayerBar.vue'
 import DesktopLyrics from './components/DesktopLyrics.vue'
 import { APP_VERSION } from './version'
-import { fetchLatestVersion } from './services/api'
+import { fetchLatestVersion, fetchClickStats } from './services/api'
 
 const showDisclaimer = ref(false)
+
+// 页脚站点统计：今日点击 / 总点击。
+// 进入页面拉取一次，之后每分钟刷新：长时间停留时计数会持续更新，跨天后今日数字自动归零。
+const clickStats = ref({ daily: 0, total: 0 })
+let clickStatsTimer = null
+
+// 数字加千分位（如 12,345），总量变大后更易读；接口异常时兜底显示 0
+function formatCount(n) {
+  return Number(n || 0).toLocaleString('zh-CN')
+}
+
+async function loadClickStats() {
+  const data = await fetchClickStats()
+  if (data) clickStats.value = data
+}
 
 // 页面切换过渡标记：过渡期间给 body 加 class。
 // 页面里有十几处 backdrop-filter 毛玻璃层，切换时新旧页面同时重绘这些模糊层，
@@ -217,6 +235,17 @@ async function downloadUpdate() {
 
 onMounted(() => {
   if (Capacitor.isNativePlatform()) checkForUpdate()
+  // 页脚统计：首屏拉取一次，并每分钟刷新（接口本身不计入点击，不会自增）
+  loadClickStats()
+  clickStatsTimer = setInterval(loadClickStats, 60 * 1000)
+})
+
+// 组件卸载时清理定时器，避免页面销毁后仍在后台请求
+onBeforeUnmount(() => {
+  if (clickStatsTimer) {
+    clearInterval(clickStatsTimer)
+    clickStatsTimer = null
+  }
 })
 </script>
 
@@ -243,6 +272,13 @@ onMounted(() => {
   color: var(--text-muted);
 }
 
+/* 页脚点击统计：与版权文字同色，用等宽数字避免每分钟刷新时宽度跳动 */
+.footer-stats {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* 手机端页脚：居中极小字 + 降透明度，呈现原生 App 底部版权栏质感 */
 @media (max-width: 767px) {
   .site-footer {
@@ -250,6 +286,12 @@ onMounted(() => {
     font-size: 10px;
     opacity: 0.55;
     line-height: 1.7;
+  }
+
+  /* 手机上另起一行显示点击统计，避免和邮箱挤在一行被截断 */
+  .footer-stats {
+    display: block;
+    margin-top: 2px;
   }
 }
 

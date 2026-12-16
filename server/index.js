@@ -12,6 +12,8 @@ import chartsRouter from './routes/charts.js'
 import searchRouter from './routes/search.js'
 import songRouter from './routes/song.js'
 import accessLogger from './access-log.js'
+// 站点点击统计：页脚展示今日/总点击
+import { getClickStats } from './click-stats.js'
 import {
   audioCacheHash, readAudioMeta, writeAudioMeta, audioPartSize,
   clearAudioEntry, createPartWriter, streamFromDisk, parseRange
@@ -97,6 +99,14 @@ for (const dataPrefix of ['/api/charts', '/api/song', '/api/search']) {
 app.use('/api/charts', chartsRouter)
 app.use('/api/search', searchRouter)
 app.use('/api/song', songRouter)
+
+// 站点点击统计：返回今日点击与历史总点击（数据由 access-log 在每个真实请求上累加）。
+// no-store：计数实时变化，不能被浏览器或 CDN 缓存成旧值
+app.get('/api/stats/clicks', (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  const { date, daily, total } = getClickStats()
+  res.json({ code: 200, data: { date, daily, total } })
+})
 
 // ---------- 图片代理磁盘缓存 ----------
 // 封面图经代理拉取后落盘共享：A 用户拉过的图，所有用户与后续访问直接回盘，

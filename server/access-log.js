@@ -21,6 +21,8 @@ import { fileURLToPath } from 'url'
 import { geoFullOf, lookupOrQueue, takeIpLookupStats, isPublicIp } from './ip-location.js'
 // 归档汇总写到独立的 ip-geo 日志，避免业务日志里混入运维信息
 import { writeGeoArchive } from './geo-log.js'
+// 站点点击计数：与访问日志共用同一份过滤规则，保证页脚展示的「今日/总点击」口径一致
+import { recordClick } from './click-stats.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 // 日志目录：server/log
@@ -297,6 +299,8 @@ function parseUA(ua = '') {
 async function record(req) {
   // 跳过健康检查与静态资源请求，避免首页/JS/CSS 刷爆统计（只记真实访问入口）
   if (req.path === '/api/health') return
+  // 统计接口本身不计数：页脚每次加载都会请求它，算进去会自己刷高自己的数字
+  if (req.path === '/api/stats/clicks') return
   if (/\.(js|css|png|jpe?g|gif|svg|ico|woff2?|ttf|eot|map|json)(\?|$)/i.test(req.path)) return
   // 跨天兜底：若定时器因故未触发（如系统休眠/时钟跳变），在第一条新一天的请求里补归档
   const today = localDateStr(new Date())
@@ -305,6 +309,8 @@ async function record(req) {
   }
   // 支持 x-forwarded-for（Nginx 反代时取真实客户端 IP）
   const xff = req.headers['x-forwarded-for']
+  // 点击计数：放在所有过滤之后，保证被过滤的静态资源/健康检查不会虚增计数
+  recordClick()
   const ip = (xff ? String(xff).split(',')[0].trim() : (req.socket?.remoteAddress || '')).replace(/^::ffff:/, '')
   const ua = req.headers['user-agent'] || ''
   // 前端通过 api.js 上报真实网络类型（wifi/4g/3g/2g），有则覆盖 UA 猜测

@@ -283,3 +283,17 @@ export async function getArtistSongs(platform, artistId, artistName, page = 1) {
     return { songs: [], hasMore: false }
   }
 }
+
+// 站点点击统计：页脚展示「今日点击 / 总点击」。
+// 失败时返回 null，由调用方保持占位，不因为统计接口异常影响页面
+export async function fetchClickStats() {
+  try {
+    const res = await apiFetch(`${API_BASE}/stats/clicks`)
+    const json = await res.json()
+    if (json.code === 200 && json.data) return json.data
+    return null
+  } catch (e) {
+    console.warn('Fetch click stats failed:', e.message)
+    return null
+  }
+}
