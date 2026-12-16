@@ -19,7 +19,7 @@ async function parseKugouFormApi(id, baseUrl) {
       Accept: 'application/json, text/javascript, */*; q=0.01',
       'X-Requested-With': 'XMLHttpRequest'
     },
-    timeout: 5000
+    timeout: 3000
   })
   const item = data?.data?.[0]
   if (!item?.url) return { url: null }
@@ -44,7 +44,7 @@ function fetchJbsouCookie() {
   if (jbsouCookie && Date.now() - jbsouCookieAt < JBSOU_COOKIE_TTL) return Promise.resolve(jbsouCookie)
   // 并发场景下只取一次，避免字幕式重复请求
   if (jbsouCookieTask) return jbsouCookieTask
-  jbsouCookieTask = axios.get(JBSOU_BASE, { headers, timeout: 5000 })
+  jbsouCookieTask = axios.get(JBSOU_BASE, { headers, timeout: 3000 })
     .then(({ data }) => {
       const m = String(data).match(/mk_visit=([^;"]+)/)
       if (!m) throw new Error('challenge cookie not found')
@@ -67,7 +67,7 @@ async function parseJbsouApi(id) {
         Accept: 'application/json, text/javascript, */*; q=0.01',
         'X-Requested-With': 'XMLHttpRequest'
       },
-      timeout: 5000
+      timeout: 3000
     })
     return data
   }
@@ -87,7 +87,9 @@ async function parseJbsouApi(id) {
 // 酷狗官方 playInfo 对免费歌曲返回直链，付费（VIP）歌曲 url 为空。
 // 以下第三方 API 用于解析 VIP 歌曲的真实播放地址。
 // 注意：原 musicdl 的分层顺序（l1 xuanluoge/317ak、l2 baka/tom/jbsou/90svip、
-// l3 cocodownloader/haitangw）已随源大面积失效而失去意义，现由 jbsou + 90svip 并行兜底。
+// l3 cocodownloader/haitangw）已随源大面积失效而失去意义。
+// 2026-12-16 复核后只剩 jbsou 可用（90svip 域名已无解析），目前是单源兜底：
+// 它一旦失效，酷狗 VIP 歌曲会直接解析失败，需要尽快补新源。
 export const kugouThirdPartyApis = [
   /* ===== 以下 6 个源于 2026-11-24 逐个实测不可用，先注释保留、暂不删除 =====
      xuanluoge        ECONNABORTED 5s（118.24.104.108:3456 端口已关闭，TCP 直连也超时）
@@ -107,7 +109,7 @@ export const kugouThirdPartyApis = [
       const { data } = await axios.get('http://118.24.104.108:3456/api.php', {
         params: { miss: 'getMusicUrl', source: 'kugou', id, level: qMap[quality] || 'flac' },
         headers: { ...headers, Referer: 'http://118.24.104.108:3456/' },
-        timeout: 5000, httpsAgent: new https.Agent({ rejectUnauthorized: false })
+        timeout: 3000, httpsAgent: new https.Agent({ rejectUnauthorized: false })
       })
       return { url: data?.data?.[0]?.url }
     }
@@ -126,7 +128,7 @@ export const kugouThirdPartyApis = [
       const ckey = Buffer.from(key.slice(14), 'base64').toString('utf8')
       const { data } = await axios.get('https://api.317ak.cn/api/yinyue/kugou', {
         params: { ckey, i: id, br: brMap[quality] || '5', type: 'json', lrc: 1 },
-        headers, timeout: 5000, httpsAgent: new https.Agent({ rejectUnauthorized: false })
+        headers, timeout: 3000, httpsAgent: new https.Agent({ rejectUnauthorized: false })
       })
       return { url: data?.url, lyric: data?.lyric, name: data?.songName, artist: data?.artistName, cover: data?.cover }
     }
@@ -136,7 +138,7 @@ export const kugouThirdPartyApis = [
     name: 'baka-kugou',
     fetch: async (id) => {
       const resp = await axios.get(`https://api.baka.plus/meting/?server=kugou&type=url&id=${id}&br=2000`, {
-        headers, timeout: 5000, maxRedirects: 0, validateStatus: s => s < 400
+        headers, timeout: 3000, maxRedirects: 0, validateStatus: s => s < 400
       })
       if (resp.status >= 300 && resp.status < 400 && resp.headers.location) {
         return { url: resp.headers.location }
@@ -160,12 +162,15 @@ export const kugouThirdPartyApis = [
     name: 'jbsou-kugou',
     fetch: async (id) => parseJbsouApi(id)
   },
+  /* ===== 2026-12-16 实测停用：music.90svip.cn DNS 无解析（公共 DNS 也查不到 A 记录），
+     两轮 standard/lossless × 两个酷狗 hash 全部 ENOTFOUND。源恢复后去掉外层注释即可 =====
   // 90svip：实测可用（726ms 拿到 VIP 歌地址）
   // POST 表单解析
   {
     name: '90svip-kugou',
     fetch: async (id) => parseKugouFormApi(id, 'https://music.90svip.cn/')
   },
+  */
   /* ===== cocodownloader / haitangw 同上，2026-11-24 实测不可用，注释保留 =====
      cocodownloader   站点公告「线上演示已关闭」
      haitangw         code 201 error（musicapi / music 两个域名均如此）
@@ -176,7 +181,7 @@ export const kugouThirdPartyApis = [
     name: 'cocodownloader-kugou',
     fetch: async (id) => {
       const { data } = await axios.get(`https://cocodownloader.markqq.com/api/url?id=${id}&provider=kugou`, {
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.url }
     }
@@ -189,13 +194,13 @@ export const kugouThirdPartyApis = [
       try {
         const { data } = await axios.get('https://musicapi.haitangw.net/kgqq/kg.php', {
           params: { type: 'json', id, level: qMap[quality] || 'lossless' },
-          headers, timeout: 5000
+          headers, timeout: 3000
         })
         return { url: data?.data?.url }
       } catch {
         const { data } = await axios.get('https://music.haitangw.cc/kgqq/kg.php', {
           params: { type: 'json', id, level: qMap[quality] || 'lossless' },
-          headers, timeout: 5000
+          headers, timeout: 3000
         })
         return { url: data?.data?.url }
       }

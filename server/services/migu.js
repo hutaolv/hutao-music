@@ -230,7 +230,8 @@ export async function getSongUrl(contentId, copyrightId, quality = 'standard', o
     const { data } = await axios.get(`${BASE}/MIGUM3.0/strategy/pc/listen/v1.0`, {
       headers,
       params: { contentId, copyrightId, resourceType: '2', toneFlag: TONE_MAP[quality] || 'PQ' },
-      timeout: 10000
+      // 官方接口正常约 370ms 返回；原 10 秒超时会在官方挂起时拖垮整条兜底链（P1 压缩到 5 秒）
+      timeout: 5000
     })
     if (data?.code === '000000' && data?.data?.url) {
       return data.data.url
@@ -242,6 +243,8 @@ export async function getSongUrl(contentId, copyrightId, quality = 'standard', o
   if (officialOnly) return null
 
   // 2. 官方 API 失败时，使用第三方 API（歌词/独立调用等不走竞速的场景仍保留这条兜底）
+  // 注意：2026-12-16 源清理后 miguThirdPartyApis 已为空（唯一的 gdstudio-migu 返回 503/超时），
+  // 这里会直接返回 null —— 咪咕目前完全依赖官方接口。补到新源后无需改这里的代码
   console.log(`[MiGu] Official API failed for ${contentId}, trying third-party APIs...`)
   const result = await fetchWithFallback(miguThirdPartyApis, contentId, quality)
   return result?.url || null
@@ -260,7 +263,8 @@ export async function detectQualities(contentId, copyrightId) {
       const { data } = await axios.get(`${BASE}/MIGUM3.0/strategy/pc/listen/v1.0`, {
         headers,
         params: { contentId, copyrightId, resourceType: '2', toneFlag: p.tone },
-        timeout: 10000
+        // 三档探测是串行的，单档 10 秒会让探测最坏拖到 30 秒（P1 压缩到 5 秒）
+        timeout: 5000
       })
       const d = data?.data
       if (data?.code === '000000' && d && !d.dialogInfo) {

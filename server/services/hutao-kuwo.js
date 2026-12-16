@@ -18,7 +18,7 @@ export const kuwoThirdPartyApis = [
       const qMap = { standard: 'standard', high: 'exhigh', lossless: 'lossless' }
       const { data } = await axios.get(`http://music.nxinxz.com/kw.php`, {
         params: { id, level: qMap[quality] || 'lossless', type: 'json' },
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.data?.url, name: data?.data?.name, artist: data?.data?.artist, cover: data?.data?.pic }
     }
@@ -35,20 +35,23 @@ export const kuwoThirdPartyApis = [
       const qMap = { standard: 'standard', high: '320k', lossless: 'lossless' }
       const { data } = await axios.get(`https://musicapi.haitangw.net/music/kw.php`, {
         params: { id, level: qMap[quality] || 'standard', type: 'json' },
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.data?.url, name: data?.data?.name, artist: data?.data?.artist, cover: data?.data?.pic }
     }
   },
+  /* ===== 2026-12-16 实测停用：api.nobb.cc/kuwo.music/index.php 返回 404 Not Found，
+     两轮 standard/lossless × 两个酷我 ID 全部 404。源恢复后去掉外层注释即可 =====
   // nobb：简单稳定（固定标准音质）
   {
     name: 'nobb-kuwo',
     fetch: async (id, quality) => {
       const { data } = await axios.get(`https://api.nobb.cc/kuwo.music/index.php`, {
         params: { id },
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.url }
     }
   }
+  */
 ]

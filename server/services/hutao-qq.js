@@ -18,7 +18,7 @@ export const qqThirdPartyApis = [
     fetch: async (id, quality) => {
       const { data } = await axios.get(`https://api.vkeys.cn/music/tencent/song/link`, {
         params: { mid: id, quality: QQ_QUALITY_MAP[quality] || quality },
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.data?.url }
     }
@@ -30,7 +30,7 @@ export const qqThirdPartyApis = [
       const qMap = { standard: '低音质', high: '高音质', lossless: '无损' }
       const { data } = await axios.get(`https://api.xingmian.bbroot.com/API/qqmusicparse.php`, {
         params: { id, quality: qMap[quality] || '无损' },
-        headers, timeout: 5000, httpsAgent: new https.Agent({ rejectUnauthorized: false })
+        headers, timeout: 3000, httpsAgent: new https.Agent({ rejectUnauthorized: false })
       })
       return { url: data?.data?.url, lyric: data?.data?.lyric, name: data?.data?.name, artist: data?.data?.author, cover: data?.data?.pic }
     }
@@ -42,7 +42,7 @@ export const qqThirdPartyApis = [
       const brMap = { standard: '5', high: '8', lossless: '10' }
       const { data } = await axios.get(`https://api.317ak.com/api/yinyue/qqyinyue`, {
         params: { i: id, br: brMap[quality] || '10', type: 'json', lrc: 1 },
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.url, lyric: data?.lyric, name: data?.songName, artist: data?.artistName, cover: data?.cover }
     }
@@ -53,7 +53,7 @@ export const qqThirdPartyApis = [
     fetch: async (id, quality) => {
       const { data } = await axios.get(`https://lxmusicapi.onrender.com/url/tx/${id}/${QQ_QUALITY_MAP[quality] || 'flac'}`, {
         headers: { 'User-Agent': 'lx-music-request/2.6.0', 'X-Request-Key': 'share-v3' },
-        timeout: 5000
+        timeout: 3000
       })
       if (data?.msg?.includes('无法获取')) return { url: null }
       return { url: data?.url }
@@ -66,7 +66,7 @@ export const qqThirdPartyApis = [
       const qMap = { standard: '普通', high: 'HQ高品质', lossless: 'SQ无损' }
       const { data } = await axios.get(`https://api.xcvts.cn/api/music/qq`, {
         params: { mid: id, type: qMap[quality] || 'SQ无损' },
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.data?.music, lyric: data?.data?.lyric, name: data?.data?.title, artist: data?.data?.singer, cover: data?.data?.cover }
     }
@@ -77,7 +77,7 @@ export const qqThirdPartyApis = [
     fetch: async (id, quality) => {
       const { data } = await axios.get(`https://music-api.gdstudio.xyz/api.php`, {
         params: { types: 'url', id, source: 'qq', br: 999 },
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.url }
     }
@@ -92,7 +92,7 @@ export const qqThirdPartyApis = [
       const qMap = { standard: 'standard', high: 'exhigh', lossless: 'lossless' }
       const { data } = await axios.get(`https://apii.xianyuw.cn/api/v1/qq-music-search`, {
         params: { id, key: 'hutao', no_url: 0, br: qMap[quality] || 'exhigh' },
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.data?.url || data?.data?.music }
     }
@@ -103,7 +103,7 @@ export const qqThirdPartyApis = [
     fetch: async (id, quality) => {
       const { data } = await axios.get(`https://api.nki.pw/API/music_open_api.php`, {
         params: { mid: id, apikey: 'hutao' },
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.data?.url, lyric: data?.data?.lyric, name: data?.data?.title, artist: data?.data?.singer, cover: data?.data?.cover }
     }
@@ -114,7 +114,7 @@ export const qqThirdPartyApis = [
     fetch: async (id, quality) => {
       const { data } = await axios.get(`https://api.hk0.cc/api/qqmusic`, {
         params: { mid: id },
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.data?.url, name: data?.data?.title, artist: data?.data?.singer, cover: data?.data?.cover }
     }
@@ -125,7 +125,7 @@ export const qqThirdPartyApis = [
     fetch: async (id, quality) => {
       const { data } = await axios.get(`https://tang.api.s01s.cn/music_open_api.php`, {
         params: { mid: id },
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.data?.url, name: data?.data?.title, artist: data?.data?.singer, cover: data?.data?.cover }
     }
@@ -137,7 +137,7 @@ export const qqThirdPartyApis = [
       const qMap = { standard: '128', high: '320', lossless: 'lossless' }
       const { data } = await axios.get(`https://cyapi.top/API/qq_music.php`, {
         params: { apikey: 'hutao', type: 'json', mid: id, quality: qMap[quality] || 'lossless' },
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.url, lyric: data?.lyric, name: data?.songName, artist: data?.artistName, cover: data?.cover }
     }
@@ -149,7 +149,7 @@ export const qqThirdPartyApis = [
       const qMap = { standard: '128', high: '320', lossless: 'flac' }
       const { data } = await axios.get(`https://api.xunhuisi.store/API/QQMusic/Song.php`, {
         params: { mid: id, type: 'json', br: qMap[quality] || 'flac' },
-        headers, timeout: 5000
+        headers, timeout: 3000
       })
       return { url: data?.url, lyric: data?.lrc, name: data?.songName, artist: data?.artistName, cover: data?.cover }
     }

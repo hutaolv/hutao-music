@@ -330,7 +330,8 @@ export async function getSongUrl(mid, mediaMid, quality = 'standard') {
           }
         })
       },
-      timeout: 8000
+      // 官方取地址实测 200~500ms；原 8 秒在接口挂起时会白占竞速窗口（P1 压缩到 5 秒）
+      timeout: 5000
     })
     const urlData = data?.url?.data
     const urlInfo = urlData?.midurlinfo?.[0]
@@ -376,7 +377,8 @@ export async function detectQualities(mid, mediaMid) {
             }
           })
         },
-        timeout: 8000
+        // 探测与取地址共用同一个官方接口，超时同步压到 5 秒（三档串行，原 8 秒最坏 24 秒）
+        timeout: 5000
       })
       const info = data?.url?.data?.midurlinfo?.[0]
       if (info?.purl) result.push(p.q)

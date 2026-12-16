@@ -12,11 +12,17 @@ const headers = {
 
 // 源健康度熔断：连续失败达到阈值的源在冷却期内直接跳过，不再发起请求。
 // 背景：实测酷狗 8 个第三方源里 6 个已失效（403/503/405/超时），
-// 并行调度下它们不影响"有源成功"的速度，但一旦全军覆没，调用方要白等满 5 秒超时
+// 并行调度下它们不影响"有源成功"的速度，但一旦全军覆没，调用方要白等满单源超时
 // 才能确认失败 —— 熔断后这类源直接不发起，失败能秒回，再由上层换源兜底。
 // 注意：只统计"异常/超时"，源正常返回但没有该首歌不算不健康（换首歌可能就有）。
 const FAIL_THRESHOLD = 3
 const COOLDOWN_MS = 5 * 60 * 1000
+
+// 单源超时（P1 压缩）：原 5 秒，改为 3 秒。
+// 无损/高音质解析通常要串"目标音质→标准音质"两次兜底，单源 5 秒叠加后
+// 很容易顶满前端 10 秒硬超时；失效源大多是 TCP 超时或挂起，3 秒足够判死。
+// 各 hutao-*.js 内部 axios 的 timeout 已同步改为 3000，两层超时保持一致。
+const SOURCE_TIMEOUT_MS = 3000
 // name -> { fails: 连续失败次数, until: 冷却截止时间戳 }
 const sourceHealth = new Map()
 
@@ -39,13 +45,13 @@ function markOk(name) {
   if (h && (h.fails || h.until)) sourceHealth.set(name, { fails: 0, until: 0 })
 }
 
-// 尝试调用单个 API，5秒超时，返回 { url, lyric, ... } 或 null
+// 尝试调用单个 API，单源超时（默认 3 秒），返回 { url, lyric, ... } 或 null
 async function tryApi(name, fn, ip) {
   if (isCoolingDown(name)) return null
   try {
     const result = await Promise.race([
       fn(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000))
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), SOURCE_TIMEOUT_MS))
     ])
     if (result?.url && result.url.startsWith('http')) {
       markOk(name)

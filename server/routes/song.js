@@ -103,7 +103,7 @@ async function detectQualitiesCached(detector, cacheKey) {
 }
 
 // 第三方API并行探测三个音质档位（带缓存）。机制与原三处内联代码一致：
-// 每档位5秒超时保护，全部失败时兜底返回标准音质
+// 每档位超时保护（与单源超时同步压到 3 秒），全部失败时兜底返回标准音质
 async function probeQualitiesByApis(apis, songId, cacheKey, ip) {
   const cached = getCachedQualities(cacheKey)
   if (cached) return cached
@@ -115,13 +115,35 @@ async function probeQualitiesByApis(apis, songId, cacheKey, ip) {
   const results = await Promise.allSettled(probes.map(p =>
     Promise.race([
       fetchWithFallback(apis, songId, p.quality, ip),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000))
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000))
     ]).then(r => ({ q: p.q, ok: !!r?.url })).catch(() => ({ q: p.q, ok: false }))
   ))
   const list = results.map(r => r.value).filter(r => r.ok).map(r => r.q)
   const finalList = list.length ? list : ['standard']
   setCachedQualities(cacheKey, finalList)
   return finalList
+}
+
+// ---------- 解析预算（P1）----------
+// 前端对单次取地址有 10 秒硬超时；服务端兜底链是串行的（目标音质→标准音质→换源搜索），
+// 冷启动或上游抖动时可能超过 10 秒，前端先判失败后服务端结果就白算了。
+// 两层预算：整次请求 8 秒必须响应，单条兜底子链（搜索+解析）最多 5 秒。
+// 超时按"这一路没拿到地址"处理，不强行中断已发出的上游请求，让它们自行超时释放资源。
+const RESOLVE_BUDGET_MS = 8000
+const FALLBACK_BUDGET_MS = 5000
+
+// 给任意异步链路加超时上限：超时返回 null，不抛错
+function withDeadline(promise, ms, tag, ip) {
+  let timer = null
+  return Promise.race([
+    promise,
+    new Promise(resolve => {
+      timer = setTimeout(() => {
+        warn(`[${ip || '-'}] [SongURL] ${tag} 超过 ${ms}ms 预算，放弃等待`)
+        resolve(null)
+      }, ms)
+    })
+  ]).finally(() => clearTimeout(timer))
 }
 
 // ---------- 双路并行竞速（P0）----------
@@ -219,7 +241,9 @@ async function searchKuwoId(title, artist, ip) {
   for (const base of ['http://search.kuwo.cn/r.s', 'https://search.kuwo.cn/r.s']) {
     try {
       const { data } = await axios.get(base, {
-        params, headers: { 'User-Agent': 'Mozilla/5.0' }, timeout: 8000
+        // 搜索单通道 4 秒（原 8 秒）：这是 QQ/咪咕/酷狗共同的兜底入口，
+        // 一旦被限流，8 秒两通道叠加就会吃满整次请求预算
+        params, headers: { 'User-Agent': 'Mozilla/5.0' }, timeout: 4000
       })
       const hit = data?.abslist?.[0]
       if (!hit) {
@@ -249,12 +273,16 @@ async function resolveKuwoById(kuwoId, q, ip) {
   } catch { return null }
 }
 
-// 搜索+解析一步到位：QQ 官方失败时的完整兜底链
+// 搜索+解析一步到位：QQ 官方失败时的完整兜底链。
+// 整条子链加 5 秒预算：歌词搜索本身就是串行（搜酷我→解析地址→可能再回退标准），
+// 不设上限时最坏能到 11 秒以上，会挤占后续平台的可用时间
 async function resolveViaKuwoSearch(title, artist, q, ip) {
-  const kuwoId = await searchKuwoId(title, artist, ip)
-  if (!kuwoId) return null
-  log(`[${ip || '-'}] [KuwoFallback] 命中酷我: ${kuwoId}`)
-  return resolveKuwoById(kuwoId, q, ip)
+  return withDeadline((async () => {
+    const kuwoId = await searchKuwoId(title, artist, ip)
+    if (!kuwoId) return null
+    log(`[${ip || '-'}] [KuwoFallback] 命中酷我: ${kuwoId}`)
+    return resolveKuwoById(kuwoId, q, ip)
+  })(), FALLBACK_BUDGET_MS, `酷我兜底(${title})`, ip)
 }
 
 // 清洗歌词文本里的 HTML 实体（如 &nbsp; &amp; &lt; &#39;），避免原样显示
@@ -300,6 +328,23 @@ router.get('/url', async (req, res) => {
     }
   }
 
+  // ---------- 单次请求总预算（P1）----------
+  // 前端 10 秒硬超时，服务端必须提前返回；超时后统一回空结果，
+  // 前端 P0 的"标准音质兜底"会立即接手，不会出现前端已判失败、服务端还在慢慢跑的情况。
+  // respond() 保证只回一次：超时后上游若又拿到地址，仍然写入缓存供下一次请求使用。
+  let responded = false
+  let resolveBudgetTimer = null
+  const respond = payload => {
+    if (responded) return
+    responded = true
+    clearTimeout(resolveBudgetTimer)
+    res.json(payload)
+  }
+  resolveBudgetTimer = setTimeout(() => {
+    warn(`[${ip}] [SongURL] ${platform} ${id} 超过 ${RESOLVE_BUDGET_MS}ms 解析预算，先返回空结果`)
+    respond({ code: 200, data: { url: null, availableQualities: null } })
+  }, RESOLVE_BUDGET_MS)
+
   try {
     let url = null
     // quality: standard/high/lossless；高音质/无损获取失败时回退标准音质
@@ -308,7 +353,6 @@ router.get('/url', async (req, res) => {
     let availableQualities = null
     // 音质探测缓存的键：可用音质只与"哪首歌"有关，与请求的音质档位无关
     const qualityKey = `${platform}:${id}`
-
     // 探测请求命中的地址缓存：只命中地址、未命中音质时不能提前返回，
     // 先留着，等真实探测走完再用它兜底（见下方 !url && cachedUrlForDetect）
     let cachedUrlForDetect = null
@@ -323,10 +367,11 @@ router.get('/url', async (req, res) => {
       cachedUrlForDetect = getCachedUrl(cacheKey)
       const cachedQualitiesForDetect = getCachedQualities(qualityKey)
       if (cachedUrlForDetect && cachedQualitiesForDetect) {
-        return res.json({
+        respond({
           code: 200,
           data: { url: cachedUrlForDetect, availableQualities: cachedQualitiesForDetect }
         })
+        return
       }
     }
 
@@ -485,7 +530,9 @@ router.get('/url', async (req, res) => {
             }
             return firstUrl([thirdPartyTask(), kuwoTask()])
           }
-          const raced = await raceDualPath(officialFn, fallbackFn, 600, ip)
+          // 酷狗兜底整条子链加预算：第三方源组与"延迟 800ms 再搜酷我"是并行的，
+          // 最坏要等 800ms + 搜索 4 秒 + 解析 6 秒，必须卡住上限，避免吃满整次请求预算
+          const raced = await raceDualPath(officialFn, () => withDeadline(fallbackFn(), FALLBACK_BUDGET_MS, '酷狗兜底', ip), 600, ip)
           url = raced?.url || null
           break
         }
@@ -507,10 +554,10 @@ router.get('/url', async (req, res) => {
     // 探测请求解析出的地址同样写入缓存：前端开播后立刻会发一次后台探测，
     // 这次结果若不落缓存，用户短期内重播同一首还得再解析一遍
     if (url) setCachedUrl(cacheKey, url)
-    res.json({ code: 200, data: { url, availableQualities } })
+    respond({ code: 200, data: { url, availableQualities } })
   } catch (e) {
     warn(`[${ip}] [SongURL] ${platform} ${id} error: ${e.message}`)
-    res.json({ code: 200, data: { url: null, availableQualities: null } })
+    respond({ code: 200, data: { url: null, availableQualities: null } })
   }
 })
 
